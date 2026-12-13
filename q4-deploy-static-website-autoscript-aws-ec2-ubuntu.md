@@ -117,3 +117,99 @@ Open your browser and navigate to:
 ```text
 http://<EC2-PUBLIC-IP>
 ```
+
+
+
+## Beginner-friendly completion guide
+
+### A. Connect to your Ubuntu EC2 instance
+From Windows PowerShell:
+```powershell
+ssh -i ".\my-key.pem" ubuntu@<EC2-PUBLIC-IP>
+```
+After login, confirm the machine:
+```bash
+whoami
+hostname
+lsb_release -a
+```
+You should be logged in as `ubuntu`.
+
+### B. Create the automation script on EC2
+```bash
+mkdir -p ~/practical-4
+cd ~/practical-4
+nano setup_ec2_site.sh
+```
+Paste:
+```bash
+#!/usr/bin/env bash
+set -Eeuo pipefail
+SITE_DIR="/var/www/ec2-autoscript"
+CONF="/etc/nginx/sites-available/ec2-autoscript"
+
+echo "[1/5] Install packages"
+sudo apt-get update
+sudo apt-get install -y nginx curl
+
+echo "[2/5] Create site content"
+sudo install -d -o www-data -g www-data -m 755 "$SITE_DIR"
+cat <<'HTML' | sudo tee "$SITE_DIR/index.html" >/dev/null
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>EC2 Automated Site</title></head>
+<body><h1>Practical 4 completed!</h1><p>Deployed by an EC2 Bash script.</p></body></html>
+HTML
+sudo chmod 644 "$SITE_DIR/index.html"
+
+echo "[3/5] Configure Nginx"
+sudo tee "$CONF" >/dev/null <<'NGINX'
+server {
+    listen 80 default_server;
+    listen [::]:80 default_server;
+    server_name _;
+    root /var/www/ec2-autoscript;
+    index index.html;
+    location / { try_files $uri $uri/ =404; }
+}
+NGINX
+sudo ln -sfn "$CONF" /etc/nginx/sites-enabled/ec2-autoscript
+sudo rm -f /etc/nginx/sites-enabled/default
+
+echo "[4/5] Validate and start service"
+sudo nginx -t
+sudo systemctl enable --now nginx
+sudo systemctl reload nginx
+
+echo "[5/5] HTTP health check"
+STATUS="$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1)"
+if [[ "$STATUS" != "200" ]]; then
+  echo "Health check failed: HTTP $STATUS" >&2
+  exit 1
+fi
+echo "SUCCESS: HTTP $STATUS"
+```
+
+### C. Run and verify
+```bash
+chmod +x setup_ec2_site.sh
+bash -n setup_ec2_site.sh
+./setup_ec2_site.sh
+curl -i http://localhost
+```
+Open `http://<EC2-PUBLIC-IP>` on your computer. Keep HTTP 80 open in the EC2 security group.
+
+### Troubleshooting
+- `sudo: command not found`: confirm you are on Ubuntu EC2, not inside another container.
+- `nginx -t` failed: read the error and inspect `sudo nano /etc/nginx/sites-available/ec2-autoscript`.
+- HTTP 200 locally but browser fails: check security group HTTP 80, public IPv4, and Nginx listener with `sudo ss -ltnp | grep ':80'`.
+- SSH stops working after IP change: update SSH security-group source to your current public IP.
+
+### Cleanup
+Remove only this site's files:
+```bash
+sudo rm -f /etc/nginx/sites-enabled/ec2-autoscript /etc/nginx/sites-available/ec2-autoscript
+sudo rm -rf /var/www/ec2-autoscript
+sudo nginx -t && sudo systemctl reload nginx
+rm -rf ~/practical-4
+```
+For full AWS cleanup, terminate the dedicated lab EC2 instance when you no longer need it and check for leftover EBS volumes or Elastic IPs.
