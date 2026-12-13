@@ -489,3 +489,173 @@ jobs:
 1. Open your browser and navigate to `http://<EC2-PUBLIC-IP>`.
 2. Verify that **Backend Status** says `OK` and **MongoDB** says `Connected`.
 3. Add a new item in the input box and submit to confirm end-to-end database writes and reads work seamlessly through the Nginx reverse proxy.
+
+
+
+## Beginner-friendly implementation and missing setup steps
+
+### 1. Folder layout and lock files
+```text
+fullstack-cicd/
+├── client/ (public/, src/, package.json, package-lock.json, nginx.conf, Dockerfile)
+├── server/ (server.js, package.json, package-lock.json, Dockerfile)
+├── docker-compose.yml
+└── .github/workflows/fullstack-deploy.yml
+```
+Both Dockerfiles use `npm ci`; therefore create and commit a lock file in each folder:
+```bash
+cd server && npm install
+cd ../client && npm install
+cd ..
+```
+
+### 2. Backend starter code
+`server/package.json`:
+```json
+{
+  "name": "fullstack-server",
+  "version": "1.0.0",
+  "private": true,
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "dependencies": { "express": "^4.19.2", "mongoose": "^8.5.0", "cors": "^2.8.5" }
+}
+```
+`server/server.js`:
+```javascript
+const express = require('express');
+const mongoose = require('mongoose');
+const cors = require('cors');
+const app = express();
+app.use(cors());
+app.use(express.json());
+const Item = mongoose.model('Item', new mongoose.Schema({
+  name: { type: String, required: true, trim: true },
+  createdAt: { type: Date, default: Date.now }
+}));
+app.get('/api/health', (req, res) => res.json({
+  status: 'OK', database: mongoose.connection.readyState === 1 ? 'Connected' : 'Connecting'
+}));
+app.get('/api/items', async (req, res) => {
+  try { res.json(await Item.find().sort({ createdAt: -1 })); }
+  catch { res.status(500).json({ error: 'Could not fetch items' }); }
+});
+app.post('/api/items', async (req, res) => {
+  try {
+    const name = String(req.body.name || '').trim();
+    if (!name) return res.status(400).json({ error: 'name is required' });
+    res.status(201).json(await Item.create({ name }));
+  } catch { res.status(500).json({ error: 'Could not save item' }); }
+});
+const uri = process.env.MONGO_URI || 'mongodb://localhost:27017/appdb';
+mongoose.connect(uri).then(() => console.log('MongoDB connected'))
+  .catch(err => console.error('MongoDB connection failed:', err.message));
+app.listen(process.env.PORT || 5000, '0.0.0.0', () => console.log('API started'));
+```
+`server/Dockerfile`:
+```dockerfile
+FROM node:20-alpine
+WORKDIR /app
+COPY package*.json ./
+RUN npm ci --omit=dev
+COPY server.js ./
+EXPOSE 5000
+CMD ["npm", "start"]
+```
+
+### 3. Frontend Dockerfile and Nginx proxy
+After ensuring `client/package.json` has a `build` script and React dependencies, generate its lock file with `npm install`. `client/Dockerfile`:
+```dockerfile
+FROM node:20-alpine AS build
+WORKDIR /app
+COPY package*.json ./
+RUN npm ci
+COPY . .
+RUN npm run build
+FROM nginx:alpine
+COPY --from=build /app/build /usr/share/nginx/html
+COPY nginx.conf /etc/nginx/conf.d/default.conf
+EXPOSE 80
+CMD ["nginx", "-g", "daemon off;"]
+```
+`client/nginx.conf`:
+```nginx
+server {
+    listen 80;
+    server_name _;
+    root /usr/share/nginx/html;
+    index index.html;
+    location / { try_files $uri $uri/ /index.html; }
+    location /api/ {
+        proxy_pass http://server:5000/api/;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+    }
+}
+```
+
+### 4. Local Compose smoke test
+Use a Compose file with MongoDB, backend and frontend services; keep MongoDB private (no `ports: 27017:27017`). Example:
+```yaml
+services:
+  mongodb:
+    image: mongo:6
+    restart: unless-stopped
+    volumes: [mongo-data:/data/db]
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+  server:
+    build: ./server
+    restart: unless-stopped
+    environment:
+      PORT: "5000"
+      MONGO_URI: mongodb://mongodb:27017/appdb
+    depends_on:
+      mongodb:
+        condition: service_healthy
+  client:
+    build: ./client
+    restart: unless-stopped
+    ports: ["80:80"]
+    depends_on: [server]
+volumes:
+  mongo-data:
+```
+From project root:
+```bash
+docker compose up --build -d
+docker compose ps
+docker compose logs --tail=100
+curl -i http://localhost/api/health
+```
+Open `http://localhost`, add an item and refresh. Stop with `docker compose down`. Do not use `-v` unless intentionally deleting the database volume.
+
+### 5. EC2, secrets and deployment
+Prepare Ubuntu EC2 with SSH 22 from **My IP** and HTTP 80 open. Install Docker and Compose plugin:
+```bash
+sudo apt update
+sudo apt install -y docker.io docker-compose-v2
+sudo systemctl enable --now docker
+sudo mkdir -p /home/ubuntu/app
+sudo chown -R ubuntu:ubuntu /home/ubuntu/app
+docker compose version
+```
+If Compose v2 package is unavailable, install the Docker Compose plugin from Docker's official Ubuntu repository. Add GitHub secrets: `DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN`, `EC2_HOST`, `EC2_USER` = `ubuntu`, and `EC2_SSH_KEY`. Workflow must build/push both images using the same short commit SHA tag, copy Compose YAML to EC2, export the matching image tag and run `docker compose pull` followed by `docker compose up -d`. Never expose MongoDB to the internet.
+
+### 6. Verify, troubleshoot and clean up
+On EC2:
+```bash
+cd /home/ubuntu/app
+sudo docker compose ps
+sudo docker compose logs --tail=100 mongodb server client
+curl -i http://localhost/api/health
+curl -i http://localhost/api/items
+```
+Open `http://<EC2-PUBLIC-IP>`, add an item and refresh.
+- `npm ci` fails: missing/mismatched lock file; run `npm install` in that folder and commit it.
+- 502: check backend logs and proxy target `server:5000`.
+- MongoDB unhealthy: inspect Mongo logs and `MONGO_URI`.
+- Cleanup: `sudo docker compose down` preserves database volume. `sudo docker compose down -v` deletes it; use only when data is disposable. Terminate the dedicated EC2 instance after saving evidence.
