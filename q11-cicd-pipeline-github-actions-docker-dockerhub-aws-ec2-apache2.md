@@ -128,3 +128,97 @@ jobs:
 
 ### Step 5: Verify Deployment
 Commit and push changes to branch `main`. Once finished, access `http://<EC2-PUBLIC-IP>`.
+
+
+
+## Beginner-friendly steps, commands and troubleshooting
+
+### 1. Prepare EC2
+Launch Ubuntu EC2. Allow SSH 22 from **My IP** and HTTP 80 from Anywhere. Connect: `ssh -i ".\my-key.pem" ubuntu@<EC2-PUBLIC-IP>`. Install Docker:
+```bash
+sudo apt update
+sudo apt install -y docker.io curl
+sudo systemctl enable --now docker
+sudo usermod -aG docker ubuntu
+```
+Reconnect and test `docker ps` or `sudo docker ps`.
+
+### 2. Create website and Dockerfile
+`index.html`:
+```html
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Apache Docker</title></head><body><h1>Practical 11 Apache deployment succeeded!</h1></body></html>
+```
+`Dockerfile`:
+```dockerfile
+FROM httpd:2.4-alpine
+COPY index.html /usr/local/apache2/htdocs/index.html
+EXPOSE 80
+```
+
+### 3. GitHub secrets
+Create `DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN`, `EC2_HOST`, `EC2_USER` = `ubuntu`, and `EC2_SSH_KEY` (full PEM text) under repository **Settings → Secrets and variables → Actions**.
+
+### 4. Workflow file
+Create `.github/workflows/deploy.yml`:
+```yaml
+name: Docker Apache CI/CD
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.vars.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: vars
+        run: echo "tag=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+      - uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ secrets.DOCKERHUB_USERNAME }}/practical11-apache:${{ steps.vars.outputs.tag }}
+            ${{ secrets.DOCKERHUB_USERNAME }}/practical11-apache:latest
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ${{ secrets.EC2_USER }}
+          key: ${{ secrets.EC2_SSH_KEY }}
+          script: |
+            set -e
+            IMAGE="${{ secrets.DOCKERHUB_USERNAME }}/practical11-apache:${{ needs.build.outputs.tag }}"
+            sudo docker pull "$IMAGE"
+            sudo docker rm -f practical11-apache 2>/dev/null || true
+            sudo docker run -d --name practical11-apache --restart unless-stopped -p 80:80 "$IMAGE"
+            sleep 3
+            curl -fsS http://127.0.0.1/ >/dev/null
+            sudo docker ps --filter name=practical11-apache
+```
+
+### 5. Push and verify
+```bash
+git add .
+git commit -m "Add Apache Docker CI/CD"
+git push origin main
+```
+Open GitHub → **Actions**, confirm build and deploy pass, then browse `http://<EC2-PUBLIC-IP>`. Edit HTML and push again to test the trigger.
+
+### Troubleshooting and cleanup
+- Push denied: check Docker Hub token and username.
+- SSH fails: check PEM secret, username, public IP and SSH rule.
+- Container stopped: `sudo docker ps -a`, `sudo docker logs practical11-apache`.
+- Port busy: `sudo ss -ltnp | grep ':80'`.
+- Cleanup: `sudo docker rm -f practical11-apache`; remove unused secrets/workflow and terminate the dedicated EC2 instance. Keep the Docker Hub image if needed for submission.
