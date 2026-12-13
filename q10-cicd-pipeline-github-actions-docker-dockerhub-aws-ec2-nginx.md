@@ -147,3 +147,95 @@ jobs:
 
 ### Step 5: Verify Deployment
 Commit and push code to `main`. After the GitHub Actions run finishes, open `http://<EC2-PUBLIC-IP>`.
+
+
+
+## Beginner-friendly steps, commands and troubleshooting
+
+### 1. Prepare EC2
+Launch Ubuntu EC2. Security group: SSH 22 from **My IP**, HTTP 80 from Anywhere. Connect from PowerShell: `ssh -i ".\my-key.pem" ubuntu@<EC2-PUBLIC-IP>`. On EC2:
+```bash
+sudo apt update
+sudo apt install -y docker.io curl
+sudo systemctl enable --now docker
+sudo usermod -aG docker ubuntu
+```
+Reconnect and test `docker ps` (or `sudo docker ps`).
+
+### 2. Create files
+`index.html`:
+```html
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Docker Nginx</title></head><body><h1>Practical 10 CI/CD succeeded!</h1></body></html>
+```
+`Dockerfile`:
+```dockerfile
+FROM nginx:alpine
+COPY index.html /usr/share/nginx/html/index.html
+EXPOSE 80
+```
+Create `.github/workflows/deploy.yml`:
+```yaml
+name: Docker Nginx CI/CD
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.vars.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: vars
+        run: echo "tag=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+      - uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ secrets.DOCKERHUB_USERNAME }}/practical10-nginx:${{ steps.vars.outputs.tag }}
+            ${{ secrets.DOCKERHUB_USERNAME }}/practical10-nginx:latest
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ${{ secrets.EC2_USER }}
+          key: ${{ secrets.EC2_SSH_KEY }}
+          script: |
+            set -e
+            IMAGE="${{ secrets.DOCKERHUB_USERNAME }}/practical10-nginx:${{ needs.build.outputs.tag }}"
+            sudo docker pull "$IMAGE"
+            sudo docker rm -f practical10-nginx 2>/dev/null || true
+            sudo docker run -d --name practical10-nginx --restart unless-stopped -p 80:80 "$IMAGE"
+            sleep 3
+            curl -fsS http://127.0.0.1/ >/dev/null
+            sudo docker ps --filter name=practical10-nginx
+```
+
+### 3. Add GitHub secrets
+Repository → **Settings → Secrets and variables → Actions**: create `DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN` (Docker Hub push token), `EC2_HOST` (public IP), `EC2_USER` (`ubuntu`), `EC2_SSH_KEY` (complete PEM contents). Never commit the key.
+
+### 4. Push and verify
+```bash
+git add .
+git commit -m "Add Docker Nginx CI/CD"
+git push origin main
+```
+GitHub → **Actions** → open latest run. After success browse `http://<EC2-PUBLIC-IP>`. Edit the heading and push again to test automatic deployment. This basic workflow replaces the running container; it does not provide automatic rollback.
+
+### Troubleshooting and cleanup
+- Push denied: check Docker Hub username/token/repository.
+- SSH fails: check EC2 address, username, PEM secret and security group.
+- Container exits: `sudo docker ps -a`, `sudo docker logs practical10-nginx`.
+- Port 80 conflict: `sudo ss -ltnp | grep ':80'`.
+- Cleanup: `sudo docker rm -f practical10-nginx`; remove secrets/workflow if unused and terminate the dedicated EC2 instance when finished. Check for leftover EBS volumes/Elastic IPs.
