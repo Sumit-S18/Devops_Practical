@@ -118,3 +118,84 @@ Open a browser on your host machine and navigate to:
 http://<VM-IP-ADDRESS>
 # or http://localhost:8080 (if using NAT Port Forwarding)
 ```
+
+
+
+## Beginner-friendly completion guide
+
+### Before you start
+Run these commands **inside the Ubuntu VM**, not in Windows PowerShell. Log in to the VM desktop/terminal. You need a user that can run `sudo`.
+
+### A. Confirm Ubuntu and network
+```bash
+cat /etc/os-release
+whoami
+ip -br address
+ping -c 4 8.8.8.8
+```
+If the VM has no IP address or ping fails, check VirtualBox/VMware network mode, reconnect the virtual network adapter, and retry. For NAT, create a port-forward rule: host TCP 8080 → guest TCP 80. For bridged mode, use the VM's LAN IP.
+
+### B. Install and check Nginx
+```bash
+sudo apt update
+sudo apt install -y nginx curl
+sudo systemctl enable --now nginx
+sudo systemctl status nginx --no-pager
+```
+Expected: `active (running)`. Press `q` if you opened the interactive status view.
+
+### C. Create a test page
+```bash
+sudo mkdir -p /var/www/static-site
+sudo tee /var/www/static-site/index.html > /dev/null <<'EOF'
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Ubuntu VM Practical 1</title></head>
+<body><h1>Practical 1: Website is working!</h1><p>Hosted on Ubuntu VM using Nginx.</p></body>
+</html>
+EOF
+sudo chown -R www-data:www-data /var/www/static-site
+sudo find /var/www/static-site -type d -exec chmod 755 {} \;
+sudo find /var/www/static-site -type f -exec chmod 644 {} \;
+```
+
+### D. Configure the Nginx site
+```bash
+sudo tee /etc/nginx/sites-available/static-site > /dev/null <<'EOF'
+server {
+    listen 80 default_server;
+    listen [::]:80 default_server;
+    server_name _;
+    root /var/www/static-site;
+    index index.html;
+    location / { try_files $uri $uri/ =404; }
+}
+EOF
+sudo ln -sfn /etc/nginx/sites-available/static-site /etc/nginx/sites-enabled/static-site
+sudo rm -f /etc/nginx/sites-enabled/default
+sudo nginx -t
+sudo systemctl reload nginx
+```
+Do not reload if `nginx -t` reports an error. Re-open the configuration and correct the reported line first.
+
+### E. Test
+```bash
+curl -i http://localhost
+sudo systemctl is-active nginx
+```
+Expected: HTTP status `200 OK` and your heading. From the host PC, open `http://<VM-IP>`; for NAT port forwarding, open `http://localhost:8080`.
+
+### Troubleshooting
+- **Connection refused:** `sudo systemctl restart nginx`; check `sudo ss -ltnp | grep ':80'`.
+- **403 Forbidden:** `namei -l /var/www/static-site/index.html`; make sure directories are searchable and files readable.
+- **404 Not Found:** `sudo nginx -T | grep -A12 'server {'`; confirm the root path and that `index.html` exists.
+- **Host cannot reach VM:** verify bridged/NAT mode, guest IP, port forwarding, and host firewall.
+
+### Cleanup (only this practical's files)
+```bash
+sudo rm -f /etc/nginx/sites-enabled/static-site
+sudo rm -f /etc/nginx/sites-available/static-site
+sudo rm -rf /var/www/static-site
+sudo nginx -t && sudo systemctl reload nginx
+```
+This removes only the site created for this practical. It leaves Nginx installed.
