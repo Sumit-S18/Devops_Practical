@@ -95,3 +95,79 @@ Open a browser and navigate to the public IP:
 ```text
 http://<EC2-PUBLIC-IP>
 ```
+
+
+
+## Beginner-friendly AWS Console walkthrough
+
+### A. Launch the EC2 instance
+1. Sign in to AWS Console and select the region you will use.
+2. Open **EC2 → Instances → Launch instances**.
+3. Name: `Practical-3-Static-Site`.
+4. Application and OS image: choose **Ubuntu Server 22.04 LTS** or **24.04 LTS** (64-bit).
+5. Instance type: choose an eligible low-cost lab size such as `t2.micro` or `t3.micro` if available in your account/region.
+6. Key pair: select an existing key pair or create one and download the `.pem` file. Keep it private; never upload it to GitHub.
+7. Network settings → create/select a security group:
+   - SSH TCP 22: **My IP** only.
+   - HTTP TCP 80: Anywhere IPv4 (`0.0.0.0/0`) for a public demo website.
+8. Review storage and estimated charges, then launch.
+9. Wait for **Instance state: Running** and both status checks to pass. Copy the **Public IPv4 address**.
+
+### B. Connect from Windows
+Open PowerShell in the folder containing your key:
+```powershell
+ssh -i ".\my-key.pem" ubuntu@<EC2-PUBLIC-IP>
+```
+Replace the key filename and IP. If Windows says the key permissions are too open, use the key's Properties → Security to restrict access to your Windows user, or use WSL/Git Bash with `chmod 400`. On macOS/Linux:
+```bash
+chmod 400 my-key.pem
+ssh -i my-key.pem ubuntu@<EC2-PUBLIC-IP>
+```
+First connection: type `yes` to trust the host fingerprint only if the address is your instance.
+
+### C. Install Nginx and publish the page
+Run these commands **after SSH login, on EC2**:
+```bash
+sudo apt update
+sudo apt install -y nginx curl
+sudo systemctl enable --now nginx
+sudo mkdir -p /var/www/ec2-site
+sudo tee /var/www/ec2-site/index.html >/dev/null <<'EOF'
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>EC2 Practical 3</title></head>
+<body><h1>Practical 3: Website running on AWS EC2</h1><p>Ubuntu + Nginx deployment succeeded.</p></body></html>
+EOF
+sudo chown -R www-data:www-data /var/www/ec2-site
+sudo chmod 755 /var/www /var/www/ec2-site
+sudo chmod 644 /var/www/ec2-site/index.html
+```
+
+### D. Configure Nginx
+```bash
+sudo tee /etc/nginx/sites-available/ec2-site >/dev/null <<'EOF'
+server {
+    listen 80 default_server;
+    listen [::]:80 default_server;
+    server_name _;
+    root /var/www/ec2-site;
+    index index.html;
+    location / { try_files $uri $uri/ =404; }
+}
+EOF
+sudo ln -sfn /etc/nginx/sites-available/ec2-site /etc/nginx/sites-enabled/ec2-site
+sudo rm -f /etc/nginx/sites-enabled/default
+sudo nginx -t
+sudo systemctl reload nginx
+```
+
+### E. Verify
+On EC2: `curl -i http://localhost`. On your PC browser: `http://<EC2-PUBLIC-IP>`. If the local curl succeeds but the browser times out, recheck the EC2 security group's HTTP 80 inbound rule and the instance public IPv4 address.
+
+### Troubleshooting
+- **SSH timeout:** verify instance is running, public IPv4 exists, route/subnet is public, and SSH 22 source is your current IP.
+- **Permission denied (publickey):** confirm the correct key pair, username `ubuntu`, and key file.
+- **Browser timeout:** check HTTP 80 inbound rule and Nginx status: `sudo systemctl status nginx --no-pager`.
+- **Nginx config error:** `sudo nginx -t`; correct the file/line printed.
+
+### Cleanup and cost control
+When finished, in **EC2 → Instances**, select this lab instance → **Instance state → Terminate instance**. Termination is irreversible. Check **Volumes** and **Elastic IPs** for unattached billable resources created for the lab. Do not terminate any instance you still need.
