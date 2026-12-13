@@ -118,3 +118,69 @@ Check Nginx status and error logs:
 sudo systemctl status nginx
 sudo cat /var/log/nginx/error.log
 ```
+
+
+
+## Beginner-friendly EC2 User Data walkthrough
+
+### A. Understand User Data
+EC2 User Data is a startup script executed during the instance's first boot by cloud-init. It runs as root, so commands in the script normally do **not** need `sudo`. Editing User Data later does not automatically rerun it on an already initialized instance.
+
+### B. Launch the instance
+1. AWS Console → **EC2 → Instances → Launch instances**.
+2. Name: `Practical-5-UserData-Site`; choose Ubuntu Server 22.04/24.04 LTS.
+3. Choose a small eligible lab instance and a key pair (keep the private key safe).
+4. Security group: SSH 22 from **My IP**; HTTP 80 from Anywhere IPv4 for the demo.
+5. Expand **Advanced details → User data**.
+6. Paste this complete script:
+```bash
+#!/bin/bash
+set -euxo pipefail
+apt-get update
+apt-get install -y nginx
+mkdir -p /var/www/userdata-site
+cat > /var/www/userdata-site/index.html <<'HTML'
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>EC2 User Data Practical</title></head>
+<body><h1>Practical 5: User Data deployment succeeded</h1><p>Cloud-init installed Nginx automatically.</p></body></html>
+HTML
+chown -R www-data:www-data /var/www/userdata-site
+chmod 755 /var/www /var/www/userdata-site
+chmod 644 /var/www/userdata-site/index.html
+cat > /etc/nginx/sites-available/userdata-site <<'NGINX'
+server {
+    listen 80 default_server;
+    listen [::]:80 default_server;
+    server_name _;
+    root /var/www/userdata-site;
+    index index.html;
+    location / { try_files $uri $uri/ =404; }
+}
+NGINX
+ln -sfn /etc/nginx/sites-available/userdata-site /etc/nginx/sites-enabled/userdata-site
+rm -f /etc/nginx/sites-enabled/default
+nginx -t
+systemctl enable --now nginx
+systemctl reload nginx
+curl -f http://127.0.0.1/
+```
+7. Click **Launch instance**. Wait for instance state **Running** and status checks to pass.
+
+### C. Verify the website and bootstrap logs
+Open `http://<EC2-PUBLIC-IP>` in your browser. To inspect the bootstrap process, connect using SSH and run:
+```bash
+sudo cloud-init status --long
+sudo tail -n 100 /var/log/cloud-init-output.log
+sudo systemctl status nginx --no-pager
+curl -I http://localhost
+```
+The log should show package installation and the final curl request without a fatal error.
+
+### Troubleshooting
+- **User Data did not run:** check `cloud-init status --long` and the output log. User Data normally runs on first boot only.
+- **Need to test again:** easiest lab method is to launch a fresh instance with corrected User Data. Do not blindly delete cloud-init state on a machine you need.
+- **Website timeout:** check security-group HTTP 80 and Nginx service status.
+- **Script error:** inspect `/var/log/cloud-init-output.log`; cloud-init logs explain which command failed.
+
+### Cleanup
+Terminate the dedicated test instance from **EC2 → Instances → Instance state → Terminate instance** after testing. Check for unattached EBS volumes and unused Elastic IPs. User Data may contain credentials if you put them there; never place passwords, API keys, or private keys in User Data.
