@@ -87,3 +87,59 @@ Get-Content "C:\Program Files\Jenkins\secrets\initialAdminPassword"
 1. Click **Build Now** on the left menu.
 2. Click on build `#1` -> **Console Output**.
 3. Verify that the output shows `SUCCESS`.
+
+
+
+## Beginner-friendly Windows installation steps
+
+### 1. Check Java and Git
+Open PowerShell as Administrator:
+```powershell
+java -version
+git --version
+```
+Install a supported LTS JDK (17 or 21) and Git for Windows if missing. Reopen PowerShell after installation.
+
+### 2. Check port 8080
+```powershell
+netstat -ano | findstr :8080
+```
+If another application is using the port, identify it before choosing a different Jenkins port.
+
+### 3. Install and unlock Jenkins
+1. Download the Windows LTS installer from https://www.jenkins.io/download/.
+2. Run the MSI as administrator; select the installed JDK home and a free HTTP port (normally 8080).
+3. Check service: `Get-Service Jenkins`.
+4. Open `http://localhost:8080`.
+5. Retrieve the initial password:
+```powershell
+Get-Content "C:\Program Files\Jenkins\secrets\initialAdminPassword"
+```
+If Jenkins is installed in another folder, adjust the path. Paste the password, install suggested plugins and create the first admin user.
+
+### 4. Configure Git
+Jenkins → **Manage Jenkins → Plugins**: confirm Git plugin installed. Then **Manage Jenkins → Tools → Git installations**. If auto-detection fails, set:
+```text
+C:\Program Files\Git\bin\git.exe
+```
+Save.
+
+### 5. Create a Freestyle job
+Dashboard → **New Item** → name `windows-basic-check` → **Freestyle project** → OK. Under Build Steps choose **Execute Windows batch command**:
+```bat
+@echo off
+echo ==== Jenkins Windows test ====
+whoami
+hostname
+java -version
+git --version
+echo Jenkins build completed.
+```
+Save → **Build Now** → build number → **Console Output**. Expected: `Finished: SUCCESS`.
+
+### Troubleshooting and cleanup
+- Service stopped: admin PowerShell `Start-Service Jenkins`.
+- Port busy: inspect `netstat -ano | findstr :8080`.
+- Java/Git not found in jobs: configure PATH/tool paths and restart Jenkins service.
+- Plugin install failure: check internet and Jenkins system log.
+- Cleanup: uninstall Jenkins from Windows **Settings → Apps → Installed apps** if lab is complete. Back up Jenkins home first if job history, credentials or configuration must be kept. Do not remove Java/Git if other projects use them.
