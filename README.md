@@ -31,3 +31,27 @@ A comprehensive, production-grade repository containing verified, step-by-step d
 - **Immutable Container Tagging**: CI/CD pipelines tag images with the short Git commit SHA for traceability and deterministic rollback.
 - **Health Verification**: All pipelines and scripts validate container status and HTTP response codes before signaling successful deployment.
 - **Isolated Databases**: Practical 12 keeps MongoDB internal to the Docker bridge network without exposing sensitive database ports to the internet.
+
+
+
+## Beginner-Friendly Guide Notes
+
+Each practical now includes an additional beginner walkthrough alongside the original practical instructions. The added sections clarify where commands should be run (Windows PowerShell, local Ubuntu VM, or the EC2 SSH terminal), show the required folder/file layout, provide copy-and-paste configuration examples, explain how to verify the result, list common errors and fixes, and include practical cleanup steps.
+
+### Before starting any AWS practical
+- Select the correct AWS region and check the estimated cost of the instance and related resources.
+- Restrict SSH (TCP 22) to **My IP**. Do not leave SSH open to the whole internet.
+- Keep PEM private keys, Docker Hub tokens, and GitHub secrets out of source control.
+- For a public website demo, allow HTTP (TCP 80) only where the practical requires it.
+- Terminate dedicated lab instances when finished and check for unattached EBS volumes and Elastic IPs.
+
+### Command prompt quick reference
+| Prompt / environment | Use it for |
+|---|---|
+| Windows PowerShell | SSH connection, Docker Desktop commands, Git commands, Jenkins on Windows |
+| Ubuntu VM terminal | Practicals 1 and 2 |
+| EC2 SSH terminal | Ubuntu server setup, Nginx/Apache, Docker, Jenkins and troubleshooting |
+| GitHub website | Repository files, Actions workflows, repository secrets, runner settings |
+| Docker Hub website | Creating image repositories and access tokens |
+
+**Important:** Replace placeholders such as `<EC2-PUBLIC-IP>`, `<YOUR-DOCKERHUB-USERNAME>`, and `<OWNER>/<REPOSITORY>` with your own values. Do not type the angle-bracket placeholders literally. Read the cleanup section before deleting cloud resources.
