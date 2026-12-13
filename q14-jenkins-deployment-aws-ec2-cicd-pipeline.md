@@ -172,3 +172,104 @@ pipeline {
 1. Click **Build Now** to execute the pipeline.
 2. Inspect the Pipeline Stage View: all stages (**Checkout Code**, **Build Docker Image**, **Deploy Docker Container**, **Verify Deployment Health**) will show green.
 3. Open `http://<EC2-PUBLIC-IP>` in your browser to verify the deployed application.
+
+
+
+## Beginner-friendly Jenkins on EC2 walkthrough
+
+### 1. Launch and secure EC2
+Launch Ubuntu EC2. Security group: SSH 22 from **My IP**, Jenkins 8080 from **My IP**, application HTTP 80 from Anywhere. Do not expose Jenkins UI to the whole internet. Connect from PowerShell:
+```powershell
+ssh -i ".\my-key.pem" ubuntu@<EC2-PUBLIC-IP>
+```
+
+### 2. Install Java, Docker, Git and Jenkins
+On EC2:
+```bash
+sudo apt update
+sudo apt install -y openjdk-17-jdk docker.io curl wget git
+sudo systemctl enable --now docker
+sudo usermod -aG docker ubuntu
+sudo mkdir -p /etc/apt/keyrings
+sudo wget -O /etc/apt/keyrings/jenkins-keyring.asc https://pkg.jenkins.io/debian-stable/jenkins.io-2023.key
+echo "deb [signed-by=/etc/apt/keyrings/jenkins-keyring.asc] https://pkg.jenkins.io/debian-stable binary/" | sudo tee /etc/apt/sources.list.d/jenkins.list >/dev/null
+sudo apt update
+sudo apt install -y jenkins
+sudo systemctl enable --now jenkins
+sudo systemctl status jenkins --no-pager
+```
+For this isolated lab only, grant Docker access to Jenkins:
+```bash
+sudo usermod -aG docker jenkins
+sudo systemctl restart docker
+sudo systemctl restart jenkins
+sudo -u jenkins docker version
+```
+Docker group membership gives root-equivalent host privileges. Use a disposable lab instance, not a shared production server.
+
+### 3. Unlock Jenkins
+```bash
+sudo cat /var/lib/jenkins/secrets/initialAdminPassword
+```
+Open `http://<EC2-PUBLIC-IP>:8080`, paste the password, install suggested plugins and create the admin user.
+
+### 4. Add app files to GitHub
+`index.html`:
+```html
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Jenkins EC2</title></head><body><h1>Deployed through Jenkins CI/CD!</h1></body></html>
+```
+`Dockerfile`:
+```dockerfile
+FROM nginx:alpine
+COPY index.html /usr/share/nginx/html/index.html
+EXPOSE 80
+```
+Create `Jenkinsfile` in repository root:
+```groovy
+pipeline {
+    agent any
+    stages {
+        stage('Checkout') { steps { checkout scm } }
+        stage('Build image') {
+            steps { sh 'docker build -t jenkins-static-site:latest .' }
+        }
+        stage('Deploy') {
+            steps {
+                sh '''
+                    docker rm -f jenkins-static-site || true
+                    docker run -d --name jenkins-static-site --restart unless-stopped -p 80:80 jenkins-static-site:latest
+                '''
+            }
+        }
+        stage('Verify') {
+            steps {
+                sh 'sleep 3'
+                sh 'docker ps --filter name=jenkins-static-site'
+                sh 'curl -fsS http://127.0.0.1/ >/dev/null'
+            }
+        }
+    }
+    post {
+        success { echo 'Deployment and HTTP check passed.' }
+        failure { echo 'Pipeline failed. Inspect Console Output.' }
+    }
+}
+```
+Commit and push all three files to `main`.
+
+### 5. Create Jenkins Pipeline job
+Dashboard → **New Item** → `ec2-nginx-pipeline` → **Pipeline** → OK. Under Pipeline choose **Pipeline script from SCM**, SCM **Git**, repository URL `https://github.com/<OWNER>/<REPOSITORY>.git`, branch `*/main`, Script Path `Jenkinsfile`. Save → **Build Now** → Console Output.
+
+### 6. Automatic trigger
+A GitHub webhook requires GitHub to reach Jenkins. Do not expose an unsecured Jenkins UI publicly. For a private lab, enable **Poll SCM** and enter:
+```text
+H/5 * * * *
+```
+This checks roughly every five minutes. Push a small HTML change to test it.
+
+### Troubleshooting and cleanup
+- Jenkins page unavailable: `sudo systemctl status jenkins --no-pager`; check inbound 8080 and `sudo ss -ltnp | grep 8080`.
+- Docker permission denied: `sudo -u jenkins docker ps`; check group membership and restart Jenkins.
+- Jenkinsfile missing: confirm exact filename, repository root and branch.
+- Port 80 busy: `sudo ss -ltnp | grep ':80'`.
+- Cleanup: `sudo docker rm -f jenkins-static-site`; stop Jenkins if not needed. Terminate the dedicated EC2 instance and check leftover EBS/Elastic IP resources. Back up Jenkins home first if you need credentials or job history.
