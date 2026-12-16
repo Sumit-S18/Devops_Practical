@@ -443,6 +443,8 @@ permissions:
 jobs:
   build-and-push:
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.vars.outputs.tag }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -515,24 +517,7 @@ jobs:
             docker logout
 ```
 
-**Important workflow detail:** The build job needs to pass its image tag to the deploy job. Add this output declaration under `build-and-push`, at the same indentation as `runs-on`:
-
-```yaml
-    outputs:
-      tag: ${{ steps.vars.outputs.tag }}
-```
-
-The final `build-and-push` job header should therefore look like:
-
-```yaml
-  build-and-push:
-    runs-on: ubuntu-latest
-    outputs:
-      tag: ${{ steps.vars.outputs.tag }}
-    steps:
-```
-
-This ensures EC2 pulls the exact images built by the same workflow run rather than relying only on the mutable `latest` tag.
+This output is declared directly in the workflow so the deploy job receives the exact image tag built in the same workflow run rather than relying only on the mutable `latest` tag.
 
 ## 13. Push your project to GitHub
 
